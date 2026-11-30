@@ -1,0 +1,70 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "upstream": {
+      "type": "string",
+      "description": "星池 Responses 完整 URL"
+    },
+    "token": {
+      "type": "string",
+      "description": "星池 API Key，不回显"
+    },
+    "actorAuthorization": {
+      "type": "string",
+      "description": "可选 x-openai-actor-authorization"
+    },
+    "defaultModel": {
+      "type": "string"
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1024,
+      "maximum": 65535,
+      "description": "默认8791"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "codex",
+        "claude-code",
+        "opencode",
+        "cursor",
+        "cline",
+        "roo",
+        "kilo",
+        "copilot",
+        "grok-cli",
+        "trae",
+        "qoder",
+        "custom"
+      ]
+    },
+    "userAgent": {
+      "type": "string"
+    },
+    "extraHeaders": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "autoStart": {
+      "type": "boolean"
+    },
+    "compactEnabled": {
+      "type": "boolean"
+    },
+    "keepTurns": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99
+    },
+    "clearToken": {
+      "type": "boolean"
+    },
+    "clearActorAuthorization": {
+      "type": "boolean"
+    }
+  }
+}

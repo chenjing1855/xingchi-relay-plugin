@@ -1,0 +1,111 @@
+{
+  "codex": {
+    "label": "Codex CLI",
+    "userAgent": "codex_cli_rs/0.169.0",
+    "headers": {
+      "originator": "codex_cli_rs"
+    }
+  },
+  "claude-code": {
+    "label": "Claude Code CLI",
+    "userAgent": "claude-cli/2.0.30 (external, cli)",
+    "headers": {
+      "accept": "application/json",
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": "interleaved-thinking-2025-05-14,context-management-2025-06-27",
+      "x-app": "cli",
+      "x-stainless-lang": "js",
+      "x-stainless-arch": "arm64",
+      "x-stainless-os": "MacOS",
+      "x-stainless-runtime": "node",
+      "x-stainless-runtime-version": "v22.5.0",
+      "x-stainless-package-version": "0.65.0"
+    }
+  },
+  "opencode": {
+    "label": "OpenCode",
+    "userAgent": "opencode/0.6.3 (linux; x64)",
+    "headers": {
+      "accept": "text/event-stream",
+      "x-opencode-client": "cli",
+      "x-stainless-lang": "js",
+      "x-stainless-runtime": "node",
+      "x-stainless-runtime-version": "v22.5.0"
+    }
+  },
+  "cursor": {
+    "label": "Cursor",
+    "userAgent": "Cursor/0.46.11 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-cursor-client-version": "0.46.11",
+      "x-cursor-checksum": "00000000000000000000000000000000",
+      "x-ghost-mode": "true"
+    }
+  },
+  "cline": {
+    "label": "Cline (VSCode)",
+    "userAgent": "vscode/1.96.2 Cline/3.2.3 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-vscode-client": "cline",
+      "x-cline-version": "3.2.3"
+    }
+  },
+  "roo": {
+    "label": "Roo Code (VSCode)",
+    "userAgent": "vscode/1.96.2 Roo-Code/3.18.0 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-roo-version": "3.18.0"
+    }
+  },
+  "kilo": {
+    "label": "Kilo Code (VSCode)",
+    "userAgent": "vscode/1.96.2 Kilo-Code/4.60.0 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-kilo-version": "4.60.0"
+    }
+  },
+  "copilot": {
+    "label": "GitHub Copilot",
+    "userAgent": "GitHubCopilotChat/0.23.2",
+    "headers": {
+      "accept": "application/json",
+      "editor-version": "vscode/1.96.2",
+      "editor-plugin-version": "copilot-chat/0.23.2",
+      "user-agent": "GitHubCopilotChat/0.23.2",
+      "copilot-integration-id": "vscode-chat"
+    }
+  },
+  "grok-cli": {
+    "label": "Grok CLI",
+    "userAgent": "grok-cli/0.1.8 (darwin arm64)",
+    "headers": {
+      "accept": "text/event-stream",
+      "x-grok-client": "cli"
+    }
+  },
+  "trae": {
+    "label": "Trae",
+    "userAgent": "Trae/1.2.7 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-trae-client": "ide"
+    }
+  },
+  "qoder": {
+    "label": "Qoder",
+    "userAgent": "Qoder/0.9.4 (darwin arm64)",
+    "headers": {
+      "accept": "application/json",
+      "x-qoder-client": "ide"
+    }
+  },
+  "custom": {
+    "label": "自定义",
+    "userAgent": "codex_cli_rs/0.46.0 (Mac OS 15.0; arm64) terminal",
+    "headers": {}
+  }
+}

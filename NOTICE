@@ -1,0 +1,8 @@
+星池专用插件 0.1.2
+
+客户端请求头档位来源：已安装的 jinghan.spoof-proxy 1.0.3（清单标注 MIT）。
+上游源码仓库：https://github.com/Hakusho1dhsj/wuziqi
+Chat/Responses 转换设计参考本次提供的 relay-1.zip；原附件与已安装插件均保持不变。
+本包为派生构建，发布仓库：https://github.com/chenjing1855/xingchi-relay-plugin
+保留上述客户端请求头档位来源信息。
+安装包不含上游密钥、原日志或客户端模型配置备份。

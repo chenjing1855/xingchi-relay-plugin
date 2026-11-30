@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>星池专用插件</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<script src="/__aicode/aicode.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:var(--aicode-page-bg,#11151d);--surface:var(--aicode-surface,#1b2230);--text:var(--aicode-on-surface,#e7edf6);--muted:var(--aicode-on-surface-variant,#a7b2c5);--line:#8899aa40;--accent:#609cff}
+*{box-sizing:border-box}body{margin:0;padding:18px 16px 40px;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,sans-serif}main{max-width:900px;margin:auto}h1{font-size:23px;margin:0 0 5px}h2{font-size:16px;margin:0 0 12px}.muted,small{color:var(--muted)}.card{padding:17px;margin:15px 0;border:1px solid var(--line);border-radius:14px;background:var(--surface)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}label{display:block;font-size:13px}input:not([type=checkbox]),select,textarea{display:block;width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}textarea{font-family:monospace;resize:vertical}.check{display:flex;align-items:center;gap:8px;margin-top:10px}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}button{border:1px solid var(--line);border-radius:8px;padding:10px 15px;background:var(--surface);color:var(--text);font:inherit;cursor:pointer}button.primary{background:var(--accent);color:#081428;border:0}button:disabled{opacity:.5;cursor:wait}.badge{padding:3px 9px;border-radius:20px;background:var(--bg);font-size:12px}.ok{color:#6cdda4}.bad{color:#ff9d9d}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}.stat{background:var(--bg);padding:12px;border-radius:8px}.stat strong{display:block;font-size:21px}code{word-break:break-all}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line);white-space:nowrap}td.error{white-space:normal;min-width:160px;max-width:320px;word-break:break-word}#notice{white-space:pre-wrap;margin-top:12px}#keyStatus{margin-top:9px}.wide{grid-column:1/-1}@media(max-width:460px){.stats{grid-template-columns:repeat(2,1fr)}body{padding:13px 10px}button{flex-grow:1}}
+</style>
+</head>
+<body><main>
+<h1>星池专用插件 <span class="badge" id="running">读取中</span></h1>
+<div class="muted">客户端请求头配置 · Chat → Responses · 原会话模型透传</div>
+<section class="card">
+<h2>连接与模型</h2>
+<div class="grid">
+<label class="wide">星池上游地址<input id="upstream" type="url" value="https://api.xingchiapi.com/v1/responses" autocomplete="off"></label>
+<label>本地端口<input id="port" type="number" min="1024" max="65535" value="8791"></label>
+<label>缺省模型（仅请求未带模型时）<input id="defaultModel" value="gpt-6.1-sol" autocomplete="off"></label>
+<label>客户端档位<select id="profile"><option value="codex">Codex CLI</option><option value="claude-code">Claude Code</option><option value="opencode">OpenCode</option><option value="cursor">Cursor</option><option value="cline">Cline</option><option value="roo">Roo Code</option><option value="kilo">Kilo Code</option><option value="copilot">GitHub Copilot</option><option value="grok-cli">Grok CLI</option><option value="trae">Trae</option><option value="qoder">Qoder</option><option value="custom">自定义</option></select></label>
+<label>User-Agent（留空使用档位值）<input id="userAgent" autocomplete="off" placeholder="codex_cli_rs/0.169.0"></label>
+</div>
+<p class="muted">会话请求携带的 model 原样转发，不强制换模型，不新建或重置会话。上游是否接受该模型，以实际请求结果为准。</p>
+<label class="check"><input id="autoStart" type="checkbox">随 App 启动（已保存 SK 后生效）</label>
+</section>
+<section class="card">
+<h2>密钥与附加请求头</h2>
+<div class="grid">
+<label>星池 SK / API Key<input id="token" type="password" autocomplete="new-password" placeholder="首次填写；以后留空保留"></label>
+<label>Actor Authorization（可选）<input id="actorAuthorization" type="password" autocomplete="new-password" placeholder="留空保留"></label>
+</div>
+<div class="muted" id="keyStatus">密钥状态待读取</div>
+<p class="muted">SK 使用宿主的插件私有加密存储，独立于会话。空白保存保留已存值；保存失败会报错。配置页与监控不回显密钥。</p>
+<label>额外请求头（JSON 对象）<textarea id="extraHeaders" rows="3" spellcheck="false">{}</textarea></label>
+<small>[SAVED] 表示已有加密值，原样保存即可保留。Authorization 由 SK 字段生成。</small>
+<details><summary>明确清除已存密钥</summary><label class="check"><input id="clearToken" type="checkbox">本次保存清除星池 SK</label><label class="check"><input id="clearActorAuthorization" type="checkbox">本次保存清除 Actor Authorization</label></details>
+</section>
+<section class="card">
+<h2>历史与服务</h2>
+<label class="check"><input id="compactEnabled" type="checkbox" checked>启用历史轮数折叠（转换旧历史为文字记录，不是 Token 摘要）</label>
+<label>保留模型产出项阈值<input id="keepTurns" type="number" min="1" max="99" value="80"></label>
+<div class="actions"><button class="primary" id="save">保存配置</button><button id="start">启动</button><button id="stop">停止</button><button id="sync">同步提供商</button><button id="refresh">刷新状态</button></div>
+<p>本地 Base URL：<code id="baseUrl">http://127.0.0.1:8791/v1</code></p>
+<div class="actions"><button id="copyUrl">复制 Base URL</button><button id="copyKey">复制本地 API Key</button></div>
+<p class="muted">插件提供商使用独立的本地鉴权 Key，启动时自动同步。外部客户端使用上面的地址和“复制本地 API Key”。改端口后，请同步修改提供商 Base URL。</p>
+<div class="muted" id="providerStatus">提供商状态待读取</div>
+<div id="notice" role="status" aria-live="polite"></div>
+</section>
+<section class="card">
+<h2>请求监控</h2>
+<div class="stats"><div class="stat"><strong id="total">0</strong>请求</div><div class="stat"><strong id="ok">0</strong>成功</div><div class="stat"><strong id="fail">0</strong>失败</div><div class="stat"><strong id="tokens">0</strong>Tokens</div></div>
+<div class="actions"><button id="clearStats">清空统计</button></div>
+<div class="scroll"><table><thead><tr><th>时间</th><th>状态</th><th>模型</th><th>耗时</th><th>工具</th><th>详情</th></tr></thead><tbody id="records"></tbody></table></div>
+<small>每 5 秒刷新状态；自动刷新不覆盖正在编辑的表单。监听成功不代表上游已连通。</small>
+</section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const fields = ['upstream','port','defaultModel','profile','userAgent','extraHeaders','autoStart','compactEnabled','keepTurns'];
+let current = null, initialized = false, busy = false, poll = null;
+function notice(text, error=false) { $('notice').textContent = text; $('notice').className = error ? 'bad' : 'ok'; }
+function fill(config, clearSecrets=false) {
+  for (const id of fields) {
+    if (config[id] === undefined) continue;
+    if ($(id).type === 'checkbox') $(id).checked = !!config[id];
+    else $(id).value = id === 'extraHeaders' ? JSON.stringify(config[id],null,2) : config[id];
+  }
+  if (clearSecrets) { $('token').value = ''; $('actorAuthorization').value = ''; }
+  $('clearToken').checked = false; $('clearActorAuthorization').checked = false;
+}
+function render(state) {
+  current = state;
+  $('running').textContent = state.running ? '本地运行中' : '已停止';
+  $('running').className = 'badge ' + (state.running ? 'ok' : '');
+  $('baseUrl').textContent = state.localBaseUrl || 'http://127.0.0.1:' + state.config.port + '/v1';
+  $('keyStatus').textContent = '星池 SK：' + (state.config.hasToken ? '已保存' : '未保存') + ' · Actor：' + (state.config.hasActorAuthorization ? '已保存' : '未保存');
+  $('providerStatus').textContent = state.providerSync?.note || '尚未同步提供商';
+  const stats = state.stats || {};
+  for (const id of ['total','ok','fail']) $(id).textContent = String(stats[id] || 0);
+  $('tokens').textContent = String((stats.inTok || 0) + (stats.outTok || 0));
+  $('records').replaceChildren();
+  for (const r of (state.records || []).slice(0,30)) {
+    const tr = document.createElement('tr');
+    const values = [new Date(r.t0).toLocaleTimeString(),r.done ? r.status : '进行中',r.model || '—',r.ms == null ? '—' : r.ms + ' ms',r.toolCount ?? '—',r.error || (r.compact ? '历史折叠 ' + r.compact.turnsBefore + '→' + r.compact.turnsAfter + '，重试 ' + r.compact.retries + ' 次' : '')];
+    values.forEach((value,index) => { const td=document.createElement('td');td.textContent=String(value);if(index===5)td.className='error';tr.appendChild(td); });
+    $('records').appendChild(tr);
+  }
+}
+async function invoke(handler,args={}) {
+  if (!window.aicode?.invoke) throw new Error('请在 AiCode 插件配置页中打开');
+  return aicode.invoke(handler,args);
+}
+async function refresh(first=false) {
+  const state = await invoke('ui.getState');
+  if (first || !initialized) { fill(state.config); initialized=true; }
+  render(state);
+}
+async function action(fn) {
+  if (busy) return;
+  busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try { await fn(); } catch(e) { notice(e?.message || String(e),true); }
+  finally { busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false); }
+}
+$('save').onclick = () => action(async () => {
+  const args = {};
+  for (const id of fields) args[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
+  args.port=Number(args.port);args.keepTurns=Number(args.keepTurns);
+  try { args.extraHeaders=JSON.parse(args.extraHeaders); } catch { throw new Error('额外请求头 JSON 格式有误'); }
+  for(const id of ['token','actorAuthorization']) if($(id).value.trim()) args[id]=$(id).value.trim();
+  for(const id of ['clearToken','clearActorAuthorization']) if($(id).checked) args[id]=true;
+  if ((args.clearToken || args.clearActorAuthorization) && !window.confirm('确认清除已勾选的加密密钥？')) return;
+  const state=await invoke('ui.saveConfig',args);fill(state.config,true);render(state);notice('配置已保存。SK 留空保留；请求使用原会话模型。');
+});
+for(const [id,handler,text] of [['start','ui.start','本地服务已启动，上游结果以实际请求为准。'],['stop','ui.stop','本地服务已停止。'],['sync','ui.syncProvider','提供商同步结果见状态。'],['clearStats','ui.clearStats','统计已清空。']]) {
+  $(id).onclick=()=>action(async()=>{const state=await invoke(handler);render(state);notice(text);});
+}
+$('refresh').onclick=()=>action(async()=>{await refresh();notice('状态已刷新，未覆盖编辑内容。');});
+$('copyUrl').onclick=()=>action(async()=>{const text=$('baseUrl').textContent;if(window.aicode?.clipboard?.write)await aicode.clipboard.write(text);else await navigator.clipboard.writeText(text);notice('Base URL 已复制。');});
+$('copyKey').onclick=()=>action(async()=>{await invoke('ui.copyLocalKey');notice('本地 API Key 已复制；这不是星池上游 SK。');});
+async function init() { try { await refresh(true);notice('配置已读取。'); } catch(e) { notice(e.message,true); } }
+let bridgeTries=0;
+const bridgeTimer=setInterval(()=>{if(window.aicode?.invoke){clearInterval(bridgeTimer);init();poll=setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(e=>notice(e.message,true));},5000);}else if(++bridgeTries>=50){clearInterval(bridgeTimer);notice('等待 AiCode 宿主桥。请在插件设置中打开此页面。',true);}},100);
+window.addEventListener('pagehide',()=>{clearInterval(bridgeTimer);if(poll)clearInterval(poll);});
+</script>
+</body></html>

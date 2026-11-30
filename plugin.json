@@ -1,0 +1,113 @@
+{
+  "manifestVersion": 1,
+  "id": "jinghan.xingchi-relay",
+  "name": {
+    "default": "Xingchi Relay",
+    "zh-CN": "星池专用插件"
+  },
+  "version": "0.1.2",
+  "publisher": "jinghan",
+  "repository": "https://github.com/chenjing1855/xingchi-relay-plugin",
+  "description": {
+    "default": "Xingchi Chat-to-Responses gateway with configurable client headers.",
+    "zh-CN": "星池 Responses 专用网关：Chat 协议转换、客户端请求头档位、并行工具映射、历史折叠、加密配置和请求监控。默认本地端口8791。"
+  },
+  "license": "MIT",
+  "icon": "cloud",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "configPage": "pages/config.html",
+    "providers": [
+      {
+        "id": "xingchi",
+        "name": {
+          "default": "Xingchi",
+          "zh-CN": "星池专用"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8791/v1"
+      }
+    ],
+    "hooks": [
+      {
+        "id": "boot",
+        "event": "app.started",
+        "mode": "observe",
+        "handler": "hooks.boot"
+      }
+    ],
+    "tools": [
+      {
+        "id": "proxy_start",
+        "title": {
+          "default": "启动星池代理",
+          "zh-CN": "启动星池代理"
+        },
+        "description": {
+          "default": "启动星池代理",
+          "zh-CN": "启动星池代理。密钥加密存储，不回显。"
+        },
+        "inputSchema": "schemas/empty.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "proxy_stop",
+        "title": {
+          "default": "停止星池代理",
+          "zh-CN": "停止星池代理"
+        },
+        "description": {
+          "default": "停止星池代理",
+          "zh-CN": "停止星池代理。密钥加密存储，不回显。"
+        },
+        "inputSchema": "schemas/empty.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "proxy_status",
+        "title": {
+          "default": "读取星池代理状态",
+          "zh-CN": "读取星池代理状态"
+        },
+        "description": {
+          "default": "读取星池代理状态",
+          "zh-CN": "读取星池代理状态。密钥加密存储，不回显。"
+        },
+        "inputSchema": "schemas/empty.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "proxy_config",
+        "title": {
+          "default": "保存星池代理配置",
+          "zh-CN": "保存星池代理配置"
+        },
+        "description": {
+          "default": "保存星池代理配置",
+          "zh-CN": "保存星池代理配置。密钥加密存储，不回显。"
+        },
+        "inputSchema": "schemas/config.json",
+        "handler": "tools.config"
+      }
+    ],
+    "uiEntries": [
+      {
+        "id": "panel",
+        "title": {
+          "default": "Xingchi Relay",
+          "zh-CN": "星池专用插件"
+        },
+        "slot": "settings.ai",
+        "page": "pages/config.html",
+        "icon": "cloud"
+      }
+    ]
+  }
+}
