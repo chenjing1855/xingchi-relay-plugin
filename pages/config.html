@@ -13,7 +13,9 @@
 </head>
 <body><main>
 <h1>星池专用插件 <span class="badge" id="running">读取中</span></h1>
+<div class="muted">作者：秋天</div>
 <div class="muted">客户端请求头配置 · Chat → Responses · 原会话模型透传</div>
+<div class="actions"><button class="primary" id="save">保存配置</button><button id="start">启动</button><button id="stop">停止</button><button id="sync">同步提供商</button><button id="refresh">刷新状态</button></div>
 <section class="card">
 <h2>连接与模型</h2>
 <div class="grid">
@@ -42,7 +44,6 @@
 <h2>历史与服务</h2>
 <label class="check"><input id="compactEnabled" type="checkbox" checked>启用历史轮数折叠（转换旧历史为文字记录，不是 Token 摘要）</label>
 <label>保留模型产出项阈值<input id="keepTurns" type="number" min="1" max="99" value="80"></label>
-<div class="actions"><button class="primary" id="save">保存配置</button><button id="start">启动</button><button id="stop">停止</button><button id="sync">同步提供商</button><button id="refresh">刷新状态</button></div>
 <p>本地 Base URL：<code id="baseUrl">http://127.0.0.1:8791/v1</code></p>
 <div class="actions"><button id="copyUrl">复制 Base URL</button><button id="copyKey">复制本地 API Key</button></div>
 <p class="muted">插件提供商使用独立的本地鉴权 Key，启动时自动同步。外部客户端使用上面的地址和“复制本地 API Key”。改端口后，请同步修改提供商 Base URL。</p>
