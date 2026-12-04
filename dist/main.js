@@ -4,9 +4,10 @@ const crypto = require('node:crypto');
 const { createRelay } = require('./core');
 const profiles = require('./profiles.json');
 const { version: PLUGIN_VERSION } = require('../plugin.json');
-const DEFAULTS = { upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', port: 8791, profile: 'codex', userAgent: '', extraHeaders: {}, autoStart: false, compactEnabled: true, keepTurns: 80, token: '', actorAuthorization: '', localApiKey: '' };
+const DEFAULTS = { upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', port: 19861, profile: 'codex', userAgent: '', extraHeaders: {}, autoStart: false, compactEnabled: true, keepTurns: 80, token: '', actorAuthorization: '', localApiKey: '' };
 let config = { ...DEFAULTS }, relay = null, loaded = false, loading = null, seq = 0;
 let providerSync = { ok: null, note: '尚未同步' };
+let starting = null;
 const pending = new Map();
 function send(value) { process.stdout.write(JSON.stringify(value) + '\n'); }
 function hostCall(method, params = {}) {
@@ -23,14 +24,20 @@ async function load() {
     const result = await hostCall('host.secrets.get', { key: 'xingchi-config' });
     const value = typeof result === 'string' ? result : result?.value;
     if (value) config = { ...DEFAULTS, ...JSON.parse(value) };
-    if (!config.localApiKey) { config.localApiKey = crypto.randomBytes(32).toString('hex'); await persist(config); }
+    let needsPersist = false;
+    if (!config.portMigration19861) {
+      if (config.port === 8791 || config.port === 8792) config.port = 19861;
+      config.portMigration19861 = true; needsPersist = true;
+    }
+    if (!config.localApiKey) { config.localApiKey = crypto.randomBytes(32).toString('hex'); needsPersist = true; }
+    if (needsPersist) await persist(config);
     loaded = true;
   })();
   try { await loading; } finally { loading = null; }
 }
 function persist(value) { return hostCall('host.secrets.set', { key: 'xingchi-config', value: JSON.stringify(value) }); }
 function publicConfig() {
-  const { token, actorAuthorization, localApiKey, ...rest } = config;
+  const { token, actorAuthorization, localApiKey, portMigration19861, ...rest } = config;
   return { ...rest, extraHeaders: Object.fromEntries(Object.keys(rest.extraHeaders).map(k => [k, '[SAVED]'])), hasToken: !!token, hasActorAuthorization: !!actorAuthorization };
 }
 function state() {
@@ -41,15 +48,26 @@ async function syncProvider() {
   try {
     await hostCall('host.providers.addModel', { providerId: 'xingchi', model: config.defaultModel });
     await hostCall('host.providers.setApiKey', { providerId: 'xingchi', apiKey: config.localApiKey });
-    providerSync = { ok: true, note: config.port === 8791 ? '已同步模型与本地密钥；上游连通性待实际请求验证' : '模型与本地密钥已同步；请将提供商 Base URL 改为 http://127.0.0.1:' + config.port + '/v1', at: Date.now() };
+    const baseUrl = relay?.state().localBaseUrl || 'http://127.0.0.1:' + config.port + '/v1';
+    providerSync = { ok: true, credentialsSynced: true, baseUrlSync: 'manual', baseUrl, note: '模型与本地密钥已同步；宿主不支持自动修改地址，请核对提供商 Base URL：' + baseUrl, at: Date.now() };
   } catch (e) { providerSync = { ok: false, note: e.message, at: Date.now() }; }
   return providerSync;
 }
 async function start() {
-  await load();
-  if (!config.token) throw new Error('请先保存星池 API Key');
-  if (!relay) relay = createRelay({ ...config, apiKey: config.token, compact: { enabled: config.compactEnabled, keepTurns: config.keepTurns } });
-  await relay.start(); await syncProvider(); return state();
+  if (starting) return starting;
+  starting = (async () => {
+    await load();
+    if (!config.token) throw new Error('请先保存星池 API Key');
+    if (!relay) relay = createRelay({ ...config, apiKey: config.token, compact: { enabled: config.compactEnabled, keepTurns: config.keepTurns } });
+    const live = await relay.start();
+    if (live.port !== config.port) {
+      const next = { ...config, port: live.port };
+      try { await persist(next); config = next; }
+      catch (e) { await stop(); throw new Error('自动换端口后保存失败：' + e.message); }
+    }
+    await syncProvider(); return state();
+  })();
+  try { return await starting; } finally { starting = null; }
 }
 async function stop() { if (relay) { await relay.stop(); relay = null; } return state(); }
 async function save(args) {
@@ -131,7 +149,7 @@ input.on('close', shutdown);
 process.on('uncaughtException', e => { try { send({ jsonrpc: '2.0', id: 'crash-' + Date.now(), error: { code: 'PLUGIN_UNCAUGHT', message: String((e && e.stack) || e) } }); } catch {} });
 process.on('unhandledRejection', reason => { try { send({ jsonrpc: '2.0', id: 'reject-' + Date.now(), error: { code: 'PLUGIN_UNHANDLED', message: String((reason && (reason.message || reason)) || reason) } }); } catch {} });
 
-// 进程每次启动即按配置自动绑定本地服务，并加看门狗：只要开启了自动启动且有 SK，就持续确保 8791 在监听。
+// 按配置自启与保活；默认 19861，占用时自动顺延并保存实际端口。
 let watchdog = null;
 load().then(() => {
   watchdog = setInterval(() => {

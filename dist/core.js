@@ -101,12 +101,14 @@ function toResponsesRequest(b, cfg = {}) {
 }
 function apiError(message, status = 502) { return Object.assign(new Error(message), { status }); }
 function createRelay(options = {}) {
-  const cfg = { port: 8791, upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', profile: 'codex', retryCount: 3, requestTimeoutMs: 900000, maxBodyBytes: 16 * 1024 * 1024, ...options };
+  const cfg = { port: 19861, upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', profile: 'codex', retryCount: 3, requestTimeoutMs: 900000, maxBodyBytes: 16 * 1024 * 1024, ...options };
   const up = new URL(cfg.upstream);
   if (!['http:', 'https:'].includes(up.protocol) || up.username || up.password || up.hash) throw apiError('上游必须为不含用户名密码和片段的 HTTP(S) URL', 400);
   const records = [], active = new Set(), sockets = new Set();
   const stats = { total: 0, ok: 0, fail: 0, sumMs: 0, inTok: 0, outTok: 0, started: Date.now() };
-  let server = null, port = null;
+  let server = null, port = null, startPromise = null, stopPromise = null;
+  const requestedPort = cfg.port;
+  let portFallback = false;
   function clean(text) {
     let out = String(text || '');
     for (const secret of [cfg.apiKey, cfg.actorAuthorization, cfg.localApiKey, ...Object.values(cfg.extraHeaders || {})]) if (typeof secret === 'string' && secret.length > 3) out = out.split(secret).join('[REDACTED]');
@@ -317,35 +319,65 @@ function createRelay(options = {}) {
       }
     } finally { res.removeListener('close', abort); }
   }
-  function state() { return { protocolRevision: '0.1.2', running: !!server?.listening, port, localBaseUrl: port == null ? null : `http://127.0.0.1:${port}/v1`, stats: { ...stats }, records: records.map(r => ({ ...r })) }; }
-  async function start() {
-    if (server?.listening) return state();
-    server = http.createServer((req, res) => { handle(req, res).catch(e => { if (!res.headersSent) json(res, 500, { error: { message: clean(e.message) } }); else res.destroy(); }); });
-    server.keepAliveTimeout = 65000;
-    server.headersTimeout = 66000;
-    server.requestTimeout = 0;
-    server.on('clientError', (_e, socket) => { try { socket.destroy(); } catch {} });
-    server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
-    const ready = once(server, 'listening'); server.listen(cfg.port, '127.0.0.1');
-    try { await ready; } catch (e) { server = null; throw e; }
-    port = server.address().port; return state();
-  }
-  async function stop() {
-    for (const request of active) request.destroy(apiError('服务已停止', 499));
-    const s = server; server = null; port = null;
-    if (s) {
+  function state() { return { protocolRevision: '0.1.2', running: !!server?.listening, port, requestedPort, portFallback, localBaseUrl: port == null ? null : `http://127.0.0.1:${port}/v1`, stats: { ...stats }, records: records.map(r => ({ ...r })) }; }
+  async function closeServer(s) {
+    // Keep error handlers until close completes, then release every server listener.
+    try {
       await new Promise(resolve => {
-        let done = false;
-        const finish = () => { if (!done) { done = true; resolve(); } };
-        const fallback = setTimeout(finish, 2000);
-        s.close(finish);
+        s.close(resolve);
         for (const socket of sockets) socket.destroy();
-        if (typeof s.closeAllConnections === 'function') s.closeAllConnections();
-        if (typeof s.closeIdleConnections === 'function') s.closeIdleConnections();
-        s.once('close', () => { clearTimeout(fallback); finish(); });
+        s.closeAllConnections?.();
+        s.closeIdleConnections?.();
       });
-    }
-    return { running: false };
+    } finally { s.removeAllListeners(); }
+  }
+  function start() {
+    if (stopPromise) return stopPromise.then(start);
+    if (startPromise) return startPromise;
+    if (server?.listening) return Promise.resolve(state());
+    startPromise = (async () => {
+      let candidatePort = requestedPort;
+      portFallback = false;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const candidate = http.createServer((req, res) => { handle(req, res).catch(e => { if (!res.headersSent) json(res, 500, { error: { message: clean(e.message) } }); else res.destroy(); }); });
+        candidate.keepAliveTimeout = 65000;
+        candidate.headersTimeout = 66000;
+        candidate.requestTimeout = 0;
+        candidate.on('clientError', (_e, socket) => { try { socket.destroy(); } catch {} });
+        candidate.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+        try {
+          await new Promise((resolve, reject) => {
+            candidate.once('error', reject);
+            candidate.once('listening', resolve);
+            // Promise executor also catches synchronous listen errors.
+            candidate.listen(candidatePort, '127.0.0.1');
+          });
+          candidate.removeAllListeners('listening');
+          candidate.removeAllListeners('error');
+          server = candidate;
+          port = candidate.address().port;
+          portFallback = attempt > 0;
+          return state();
+        } catch (e) {
+          await closeServer(candidate);
+          if (e.code !== 'EADDRINUSE' || requestedPort === 0 || attempt === 19) throw e;
+          candidatePort = Number(candidatePort) >= 65535 ? 19861 : Number(candidatePort) + 1;
+        }
+      }
+    })().finally(() => { startPromise = null; });
+    return startPromise;
+  }
+  function stop() {
+    if (stopPromise) return stopPromise;
+    stopPromise = (async () => {
+      // Serialize stop with an in-flight bind, including its fallback attempts.
+      if (startPromise) { try { await startPromise; } catch {} }
+      for (const request of active) request.destroy(apiError('服务已停止', 499));
+      const s = server; server = null; port = null; portFallback = false;
+      if (s) await closeServer(s);
+      return { running: false };
+    })().finally(() => { stopPromise = null; });
+    return stopPromise;
   }
   function clearStats() {
     if (records.some(r => !r.done)) throw apiError('请求进行中，请结束后清空', 409);

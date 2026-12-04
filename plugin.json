@@ -5,12 +5,12 @@
     "default": "Xingchi Relay",
     "zh-CN": "星池专用插件"
   },
-  "version": "0.1.3",
+  "version": "0.1.4",
   "publisher": "qiutian",
   "repository": "https://github.com/chenjing1855/xingchi-relay-plugin",
   "description": {
-    "default": "By 秋天 (Qiutian). Xingchi Chat-to-Responses gateway with configurable client headers.",
-    "zh-CN": "作者：秋天。星池 Responses 专用网关：Chat 协议转换、客户端请求头档位、并行工具映射、历史折叠、加密配置和请求监控。默认本地端口8791。"
+    "default": "By 秋天 (Qiutian). Xingchi gateway with automatic port fallback and encrypted configuration.",
+    "zh-CN": "作者：秋天。星池 Responses 专用网关：Chat 协议转换、客户端请求头档位、并行工具映射、历史折叠、加密配置和请求监控。默认端口19861，端口占用自动顺延并保存；提供商连接地址需在设置中核对。"
   },
   "license": "MIT",
   "icon": "cloud",
@@ -36,7 +36,7 @@
           "zh-CN": "作者：秋天。星池本地 Chat→Responses 协议转换网关。"
         },
         "format": "openai",
-        "baseUrl": "http://127.0.0.1:8791/v1"
+        "baseUrl": "http://127.0.0.1:19861/v1"
       }
     ],
     "hooks": [

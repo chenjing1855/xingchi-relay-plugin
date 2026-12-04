@@ -20,7 +20,7 @@
 <h2>连接与模型</h2>
 <div class="grid">
 <label class="wide">星池上游地址<input id="upstream" type="url" value="https://api.xingchiapi.com/v1/responses" autocomplete="off"></label>
-<label>本地端口<input id="port" type="number" min="1024" max="65535" value="8791"></label>
+<label>首选端口（占用时自动顺延）<input id="port" type="number" min="1024" max="65535" value="19861"></label>
 <label>缺省模型（仅请求未带模型时）<input id="defaultModel" value="gpt-6.1-sol" autocomplete="off"></label>
 <label>客户端档位<select id="profile"><option value="codex">Codex CLI</option><option value="claude-code">Claude Code</option><option value="opencode">OpenCode</option><option value="cursor">Cursor</option><option value="cline">Cline</option><option value="roo">Roo Code</option><option value="kilo">Kilo Code</option><option value="copilot">GitHub Copilot</option><option value="grok-cli">Grok CLI</option><option value="trae">Trae</option><option value="qoder">Qoder</option><option value="custom">自定义</option></select></label>
 <label>User-Agent（留空使用档位值）<input id="userAgent" autocomplete="off" placeholder="codex_cli_rs/0.169.0"></label>
@@ -44,7 +44,7 @@
 <h2>历史与服务</h2>
 <label class="check"><input id="compactEnabled" type="checkbox" checked>启用历史轮数折叠（转换旧历史为文字记录，不是 Token 摘要）</label>
 <label>保留模型产出项阈值<input id="keepTurns" type="number" min="1" max="99" value="80"></label>
-<p>本地 Base URL：<code id="baseUrl">http://127.0.0.1:8791/v1</code></p>
+<p>本地 Base URL：<code id="baseUrl">http://127.0.0.1:19861/v1</code></p>
 <div class="actions"><button id="copyUrl">复制 Base URL</button><button id="copyKey">复制本地 API Key</button></div>
 <p class="muted">插件提供商使用独立的本地鉴权 Key，启动时自动同步。外部客户端使用上面的地址和“复制本地 API Key”。改端口后，请同步修改提供商 Base URL。</p>
 <div class="muted" id="providerStatus">提供商状态待读取</div>
@@ -79,7 +79,7 @@ function render(state) {
   $('running').className = 'badge ' + (state.running ? 'ok' : '');
   $('baseUrl').textContent = state.localBaseUrl || 'http://127.0.0.1:' + state.config.port + '/v1';
   $('keyStatus').textContent = '星池 SK：' + (state.config.hasToken ? '已保存' : '未保存') + ' · Actor：' + (state.config.hasActorAuthorization ? '已保存' : '未保存');
-  $('providerStatus').textContent = state.providerSync?.note || '尚未同步提供商';
+  $('providerStatus').textContent = (state.portFallback ? '首选端口已被占用，已自动切换至 ' + state.port + '。' : '') + (state.providerSync?.note || '地址同步需手动核对；宿主只支持同步模型与密钥。');
   const stats = state.stats || {};
   for (const id of ['total','ok','fail']) $(id).textContent = String(stats[id] || 0);
   $('tokens').textContent = String((stats.inTok || 0) + (stats.outTok || 0));

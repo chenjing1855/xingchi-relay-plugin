@@ -21,7 +21,7 @@
       "type": "integer",
       "minimum": 1024,
       "maximum": 65535,
-      "description": "默认8791"
+      "description": "默认19861"
     },
     "profile": {
       "type": "string",

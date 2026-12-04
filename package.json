@@ -1,0 +1,10 @@
+{
+  "name": "xingchi-relay-plugin",
+  "version": "0.1.4",
+  "private": true,
+  "scripts": {
+    "build": "node tools/build.cjs",
+    "test": "node tools/selftest.cjs && node tools/port-selftest.cjs && node tools/migration-selftest.cjs && node tools/runtime-test.cjs && node tools/page-bridge-test.cjs && node tools/turn-limit-test.cjs",
+    "package": "python3 tools/package.py"
+  }
+}

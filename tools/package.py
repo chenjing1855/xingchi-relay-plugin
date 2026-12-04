@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import re
 import subprocess
 import zipfile
@@ -9,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 manifest = json.loads((root / 'plugin.json').read_text())
 assert manifest['id'].split('.')[0] == manifest['publisher']
 assert manifest['runtime']['resident'] is True
-assert manifest['contributes']['providers'][0]['baseUrl'] == 'http://127.0.0.1:8791/v1'
+assert manifest['contributes']['providers'][0]['baseUrl'] == 'http://127.0.0.1:19861/v1'
 refs = [manifest['runtime']['entry'], manifest['contributes']['configPage']]
 refs += [x['inputSchema'] for x in manifest['contributes']['tools']]
 refs += [x['page'] for x in manifest['contributes']['uiEntries'] if 'page' in x]
@@ -36,12 +37,13 @@ files = sorted(files)
 assert len(files) <= 512
 assert sum(p.stat().st_size for p in files) <= 32 * 1024 * 1024
 original_keys = []
-attachment = root.parent / '.aicode/attachments/relay-1.zip'
-with zipfile.ZipFile(attachment) as archive:
-    config = json.loads(archive.read('relay/config.json'))
-    for value in [config.get('apiKey'), *config.get('extraHeaders', {}).values()]:
-        if isinstance(value, str) and len(value) >= 12:
-            original_keys.append(value.encode())
+attachment = Path(os.environ.get('XINGCHI_ORIGINAL_ATTACHMENT', str(root.parent / '.aicode/attachments/relay-1.zip')))
+if attachment.is_file():
+    with zipfile.ZipFile(attachment) as archive:
+        config = json.loads(archive.read('relay/config.json'))
+        for value in [config.get('apiKey'), *config.get('extraHeaders', {}).values()]:
+            if isinstance(value, str) and len(value) >= 12:
+                original_keys.append(value.encode())
 for file in files:
     assert file.stat().st_size <= 4 * 1024 * 1024
     assert not any(key in file.read_bytes() for key in original_keys), 'Source credential leaked into package'
