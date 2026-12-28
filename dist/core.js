@@ -250,8 +250,11 @@ function createRelay(options = {}) {
         payload.input = compactHistory(original, cfg.compact?.keepTurns ?? 80);
         if (payload.input !== original) rec.compact = { turnsBefore: original.filter(isModelTurn).length, turnsAfter: payload.input.filter(isModelTurn).length, retries: 0 };
       }
-      const upstream = await connect(payload, controller.signal, rec);
-      if (!payload.stream) {
+      // AiCode 的模型测试需要 JSON，但星驰的 Responses 通道要求流式请求。
+      const aggregate = native && !payload.stream && up.origin === 'https://api.xingchiapi.com' && up.pathname === '/v1/responses';
+      const upstream = await connect(aggregate ? { ...payload, stream: true } : payload, controller.signal, rec);
+      const sse = aggregate && /^text\/event-stream(?:\s*;|$)/i.test(upstream.headers['content-type'] || '');
+      if (!payload.stream && !sse) {
         const raw = await readAll(upstream);
         let response; try { response = JSON.parse(raw); } catch { throw apiError('上游 JSON 无效'); }
         if (response.error || response.status === 'failed') throw apiError(response.error?.message || '上游生成失败');
@@ -277,10 +280,22 @@ function createRelay(options = {}) {
       await consumeEvents(upstream, async ev => {
         if (complete) return;
         if (ev.type === 'response.failed' || ev.type === 'error') {
-          if (native) await frame(ev);
+          if (native && !aggregate) await frame(ev);
           throw apiError(ev.response?.error?.message || ev.error?.message || ev.message || '上游生成失败');
         }
-        if (ev.type === 'response.incomplete') { if (native) await frame(ev); throw apiError('上游生成未完成: ' + JSON.stringify(ev.response?.incomplete_details || {})); }
+        if (ev.type === 'response.incomplete') { if (native && !aggregate) await frame(ev); throw apiError('上游生成未完成: ' + JSON.stringify(ev.response?.incomplete_details || {})); }
+        if (aggregate) {
+          if (ev.type !== 'response.completed') return;
+          const response = ev.response;
+          if (response?.error) throw apiError(response.error.message || '上游生成失败');
+          if (response?.status !== 'completed' || !Array.isArray(response.output)) throw apiError('上游 response.completed 缺少完整响应');
+          rec.toolCount = response.output.filter(item => item.type === 'function_call').length;
+          json(res, 200, response);
+          complete = true;
+          endRecord(rec, 200, { usage: response.usage });
+          upstream.destroy();
+          return;
+        }
         if (native) { start(); await write(res, 'event: ' + ev.type + '\ndata: ' + JSON.stringify(ev) + '\n\n'); }
         else {
           if (!res.headersSent) await chunk({ role: 'assistant' });

@@ -174,7 +174,7 @@ async function fixture(handler, run, overrides = {}) {
     const started = await relay.start();
     assert.ok(Number.isInteger(started.port) && started.port > 0, "port:0 must return the allocated port");
     assert.match(started.localBaseUrl, new RegExp(`:${started.port}(?:/|$)`));
-    await run({ relay, port: started.port, seen });
+    await run({ relay, port: started.port, seen, mockPort });
     assert.equal(faults.length, 0, faults.map(error => error.stack).join("\n"));
   } finally {
     try {
@@ -380,6 +380,88 @@ test("forceCompact keep=0 folds every model turn; boundaries preserve call pairs
   assert.equal(JSON.stringify(history), before, "Compaction must not mutate caller history");
 });
 
+async function xingchiFixture(handler, run) {
+  const https = require("node:https");
+  const original = https.request;
+  const upstream = "https://api.xingchiapi.com/v1/responses";
+  try {
+    await fixture(handler, async context => {
+      https.request = (url, options) => {
+        assert.equal(url.href, upstream);
+        return http.request(`http://127.0.0.1:${context.mockPort}/v1/responses`, options);
+      };
+      await run(context);
+    }, { upstream });
+  } finally {
+    https.request = original;
+  }
+}
+
+const probe = { model: "gpt-6.3-astra", input: [{ role: "user", content: "hi" }] };
+for (const options of [{}, { stream: false }]) {
+  test(`AiCode model test stream=${options.stream} returns one completed JSON response`, async () => {
+    const response = completed([message("你好"), call()], { model: probe.model, metadata: { marker: "native" } });
+    await xingchiFixture(({ req, res, body }) => {
+      if (!body.stream || req.headers.accept !== "text/event-stream")
+        return jsonResponse(res, { error: { message: "Upstream request failed" } }, 400);
+      return sendEvents(res, eventsFor(response), true);
+    }, async ({ port, seen, relay }) => {
+      const result = await request(port, "/v1/responses", { ...probe, ...options });
+      assert.equal(result.status, 200, `HTTP ${result.status}: ${result.text}`);
+      assert.match(result.headers["content-type"], /^application\/json/);
+      assert.deepEqual(JSON.parse(result.text), response);
+      assert.deepEqual(seen.map(x => x.body), [{ ...probe, store: false, stream: true }]);
+      const { stats, records } = relay.state();
+      assert.equal(records[0].stream, false);
+      assert.deepEqual([stats.total, stats.ok, stats.inTok, stats.outTok], [1, 1, 11, 7]);
+    });
+  });
+}
+
+test("completion does not wait for upstream EOF", async () => {
+  await xingchiFixture(({ res }) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(encodeEvents(eventsFor(completed())).replace(/\n/g, "\r\n"));
+  }, async ({ port }) => {
+    const result = await request(port, "/v1/responses", probe);
+    assert.deepEqual(JSON.parse(result.text), completed());
+  });
+});
+
+test("non-stream failure, incomplete, invalid completion and early EOF are JSON errors", async () => {
+  const cases = [
+    [{ type: "response.failed", response: { error: { message: "failed upstream" } } }, /failed upstream/],
+    [{ type: "error", message: "stream error" }, /stream error/],
+    [{ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } }, /max_output_tokens/],
+    [{ type: "response.completed" }, /response.completed/],
+    [{ type: "response.completed", response: { status: "in_progress", output: [] } }, /response.completed/],
+    [{ type: "response.output_text.delta", delta: "partial" }, /提前结束/]
+  ];
+  await xingchiFixture(({ res, seen }) => sendEvents(res, [cases[seen.length - 1][0]]), async ({ port, relay }) => {
+    for (const [, error] of cases) {
+      const result = await request(port, "/v1/responses", probe);
+      assert.equal(result.status, 502);
+      assert.match(JSON.parse(result.text).error.message, error);
+    }
+    assert.equal(relay.state().stats.fail, cases.length);
+  });
+});
+
+test("Xingchi native streaming, direct JSON and real HTTP errors retain their formats", async () => {
+  await xingchiFixture(({ res, seen }) => {
+    if (seen.length === 1) return sendEvents(res, eventsFor(completed()));
+    if (seen.length === 2) return jsonResponse(res, completed());
+    return jsonResponse(res, { error: { message: "invalid model" } }, 400);
+  }, async ({ port, seen }) => {
+    const frames = parseSse(await request(port, "/v1/responses", { ...probe, stream: true }));
+    assert.equal(frames[0].type, "response.created");
+    assert.deepEqual(frames.at(-1).response, completed());
+    assert.deepEqual(JSON.parse((await request(port, "/v1/responses", probe)).text), completed());
+    assert.equal((await request(port, "/v1/responses", probe)).status, 400);
+    assert.equal(seen.length, 3);
+  });
+});
+
 test("native /v1/responses preserves request and response content", async () => {
   const response = completed([message("原生结果🙂"), call("native_call", "lookup", '{"raw":true}')], { metadata: { marker: "response-native" } });
   const body = {
@@ -393,7 +475,7 @@ test("native /v1/responses preserves request and response content", async () => 
     assert.equal(result.status, 200, result.text);
     assert.deepEqual(JSON.parse(result.text), response);
     assert.equal(seen.length, 1);
-    for (const key of ["model", "input", "metadata", "reasoning", "text"])
+    for (const key of ["model", "stream", "input", "metadata", "reasoning", "text"])
       assert.deepEqual(seen[0].body[key], body[key], `Native request changed ${key}`);
   });
 });
