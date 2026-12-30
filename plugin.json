@@ -5,12 +5,12 @@
     "default": "Xingchi Relay",
     "zh-CN": "星池专用插件"
   },
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "qiutian",
   "repository": "https://github.com/chenjing1855/xingchi-relay-plugin",
   "description": {
     "default": "By 秋天 (Qiutian). Xingchi gateway with automatic port fallback and encrypted configuration.",
-    "zh-CN": "作者：秋天。星池 Responses 专用网关：Chat 协议转换、客户端请求头档位、并行工具映射、历史折叠、加密配置和请求监控。默认端口19861，端口占用自动顺延并保存；提供商连接地址需在设置中核对。"
+    "zh-CN": "作者：秋天。星池 Responses 专用网关：Chat 协议转换、客户端请求头档位、并行工具映射、历史折叠、模型自动发现与单模型跟随、加密配置和请求监控。默认端口19861，端口占用自动顺延并保存；提供商连接地址需在设置中核对。"
   },
   "license": "MIT",
   "icon": "cloud",

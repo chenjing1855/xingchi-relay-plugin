@@ -1,10 +1,17 @@
 'use strict';
 const readline = require('node:readline');
 const crypto = require('node:crypto');
+const http = require('node:http');
+const https = require('node:https');
+const { once } = require('node:events');
+const { createModelFollower } = require('./model-follow');
+const modelFollower = createModelFollower(fetchModels);
+const validModel = name => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9.:_@/+~-]{0,199}$/.test(name);
+let modelTimer = null, modelFollowError = null;
 const { createRelay } = require('./core');
 const profiles = require('./profiles.json');
 const { version: PLUGIN_VERSION } = require('../plugin.json');
-const DEFAULTS = { upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', port: 19861, profile: 'codex', userAgent: '', extraHeaders: {}, autoStart: false, compactEnabled: true, keepTurns: 80, token: '', actorAuthorization: '', localApiKey: '' };
+const DEFAULTS = { upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', port: 19861, profile: 'codex', userAgent: '', extraHeaders: {}, autoStart: false, compactEnabled: true, keepTurns: 80, models: [], token: '', actorAuthorization: '', localApiKey: '' };
 let config = { ...DEFAULTS }, relay = null, loaded = false, loading = null, seq = 0;
 let providerSync = { ok: null, note: '尚未同步' };
 let starting = null;
@@ -35,41 +42,129 @@ async function load() {
   })();
   try { await loading; } finally { loading = null; }
 }
-function persist(value) { return hostCall('host.secrets.set', { key: 'xingchi-config', value: JSON.stringify(value) }); }
+async function persist(value) {
+  const result = await hostCall('host.secrets.set', { key: 'xingchi-config', value: JSON.stringify(value) });
+  if (result === false || result?.ok === false) throw new Error('加密配置写入失败');
+  return result;
+}
+function followsModels() { return new URL(config.upstream).hostname === 'api.xingchiapi.com'; }
+function modelIdentity() { return { ...config, id: 'xingchi' }; }
+async function fetchModels(c) {
+  const url = new URL(c.upstream);
+  url.pathname = url.pathname.replace(/\/responses\/?$/, '/models');
+  let data = '';
+  try {
+    const request = (url.protocol === 'https:' ? https : http).get(url, { signal: AbortSignal.timeout(10000), headers: {
+      authorization: 'Bearer ' + c.token, accept: 'application/json', 'accept-encoding': 'identity',
+      'user-agent': c.userAgent || profiles[c.profile]?.userAgent || profiles.codex.userAgent } });
+    request.on('error', () => {});
+    const [res] = await once(request, 'response');
+    if (res.statusCode !== 200) { res.destroy(); throw new Error(); }
+    res.setEncoding('utf8');
+    for await (const chunk of res) { data += chunk; if (data.length > 1024 * 1024) { res.destroy(); throw new Error(); } }
+    const models = [...new Set(JSON.parse(data).data.map(m => m?.id).filter(id => validModel(id) && ![c.token, c.localApiKey, c.actorAuthorization, ...Object.values(c.extraHeaders || {})].some(secret => typeof secret === 'string' && secret.length > 3 && id.includes(secret))))];
+    if (!models.length || models.length > 500) throw new Error();
+    return models;
+  } catch { throw new Error('模型列表刷新失败，保留已保存配置'); }
+}
+async function applyModels(c, models) {
+  if (config.upstream !== c.upstream || config.token !== c.token || !followsModels()) return;
+  const next = { ...config, models, defaultModel: models.length === 1 ? models[0] : config.defaultModel };
+  if (JSON.stringify(next) !== JSON.stringify(config)) { await persist(next); config = next; }
+  relay?.setModelState({ models: config.models, defaultModel: config.defaultModel });
+  modelFollowError = null;
+}
+async function refreshModels() {
+  if (!followsModels() || !config.token) return;
+  const c = modelIdentity();
+  try { await applyModels(c, await modelFollower.get(c, true)); }
+  catch { modelFollowError = '模型刷新或保存失败，保留已保存配置'; }
+}
+function resolveModel(c, requested, refresh = false) {
+  if (config.upstream !== c.upstream || config.token !== c.token || !followsModels()) return Promise.resolve(requested);
+  const cached = modelFollower.state(c);
+  if (!refresh && cached.fresh) return Promise.resolve(cached.models.length === 1 ? cached.models[0] : requested);
+  return new Promise((resolve, reject) => {
+    mutation = mutation.then(async () => {
+      if (config.upstream !== c.upstream || config.token !== c.token || !followsModels()) { resolve(requested); return; }
+      const models = await modelFollower.get(c, refresh);
+      resolve(models.length === 1 ? models[0] : requested);
+      const changed = JSON.stringify(config.models) !== JSON.stringify(models) || (models.length === 1 && config.defaultModel !== models[0]);
+      await applyModels(c, models);
+      if (changed || refresh) await syncProvider();
+    }).catch(e => { modelFollowError = '模型同步或保存失败，保留已保存配置'; reject(e); });
+  });
+}
 function publicConfig() {
   const { token, actorAuthorization, localApiKey, portMigration19861, ...rest } = config;
   return { ...rest, extraHeaders: Object.fromEntries(Object.keys(rest.extraHeaders).map(k => [k, '[SAVED]'])), hasToken: !!token, hasActorAuthorization: !!actorAuthorization };
 }
 function state() {
   const current = relay ? relay.state() : { running: false, port: null, localBaseUrl: null, stats: { total: 0, ok: 0, fail: 0, sumMs: 0, inTok: 0, outTok: 0 }, records: [] };
-  return { ...current, version: PLUGIN_VERSION, config: publicConfig(), providerSync, profiles: Object.keys(profiles) };
+  return { ...current, version: PLUGIN_VERSION, config: publicConfig(), providerSync, profiles: Object.keys(profiles),
+    modelFollow: followsModels() ? { ...modelFollower.state(modelIdentity()), ...(modelFollowError ? { error: modelFollowError } : {}) } : { enabled: false } };
 }
 async function syncProvider() {
   try {
-    await hostCall('host.providers.addModel', { providerId: 'xingchi', model: config.defaultModel });
-    await hostCall('host.providers.setApiKey', { providerId: 'xingchi', apiKey: config.localApiKey });
+    const models = followsModels() && config.models.length ? config.models : [config.defaultModel];
+    for (const model of models) {
+      const added = await hostCall('host.providers.addModel', { providerId: 'xingchi', model });
+      if (added === false || added?.ok === false) throw new Error('模型同步失败');
+    }
+    const keyed = await hostCall('host.providers.setApiKey', { providerId: 'xingchi', apiKey: config.localApiKey });
+    if (keyed === false || keyed?.ok === false) throw new Error('本地密钥同步失败');
+    const snapshot = modelFollower.state(modelIdentity());
+    if (followsModels() && config.models.length === 1 && snapshot.fresh && snapshot.models.length === 1 && snapshot.models[0] === config.models[0] && !modelFollowError) {
+      const saved = await hostCall('host.providers.listModels', { providerId: 'xingchi' });
+      if (!Array.isArray(saved?.models)) throw new Error('模型列表读取失败');
+      for (const item of saved.models) {
+        const model = typeof item === 'string' ? item : item?.id;
+        if (!validModel(model)) throw new Error('模型列表格式无效');
+        if (model === config.models[0]) continue;
+        const result = await hostCall('host.providers.deleteModel', { providerId: 'xingchi', model });
+        if (result === false || result?.ok === false) throw new Error('模型选择同步失败');
+      }
+    }
     const baseUrl = relay?.state().localBaseUrl || 'http://127.0.0.1:' + config.port + '/v1';
     providerSync = { ok: true, credentialsSynced: true, baseUrlSync: 'manual', baseUrl, note: '模型与本地密钥已同步；宿主不支持自动修改地址，请核对提供商 Base URL：' + baseUrl, at: Date.now() };
-  } catch (e) { providerSync = { ok: false, note: e.message, at: Date.now() }; }
+  } catch { providerSync = { ok: false, note: '供应商同步失败，请重新同步', at: Date.now() }; }
   return providerSync;
 }
 async function start() {
+  if (relay?.state().running) return state();
   if (starting) return starting;
   starting = (async () => {
     await load();
     if (!config.token) throw new Error('请先保存星池 API Key');
-    if (!relay) relay = createRelay({ ...config, apiKey: config.token, compact: { enabled: config.compactEnabled, keepTurns: config.keepTurns } });
+    await refreshModels();
+    const identity = modelIdentity();
+    if (!relay) relay = createRelay({ ...config, apiKey: config.token, compact: { enabled: config.compactEnabled, keepTurns: config.keepTurns },
+      ...(followsModels() ? { resolveModel: (requested, refresh) => resolveModel(identity, requested, refresh) } : {}) });
     const live = await relay.start();
     if (live.port !== config.port) {
       const next = { ...config, port: live.port };
       try { await persist(next); config = next; }
       catch (e) { await stop(); throw new Error('自动换端口后保存失败：' + e.message); }
     }
-    await syncProvider(); return state();
+    await syncProvider();
+    if (!modelTimer && followsModels()) {
+      modelTimer = setInterval(() => {
+        mutation = mutation.then(async () => {
+          if (!relay?.state().running || closing) return;
+          await refreshModels(); await syncProvider();
+        }).catch(() => {});
+      }, 300000);
+      modelTimer.unref();
+    }
+    return state();
   })();
   try { return await starting; } finally { starting = null; }
 }
-async function stop() { if (relay) { await relay.stop(); relay = null; } return state(); }
+async function stop() {
+  if (modelTimer) { clearInterval(modelTimer); modelTimer = null; }
+  if (relay) { await relay.stop(); relay = null; }
+  return state();
+}
 async function save(args) {
   await load();
   const next = { ...config };
@@ -107,6 +202,7 @@ async function save(args) {
   const wasRunning = !!relay?.state().running;
   if (relay) await stop();
   config = next;
+  modelFollowError = null;
   if (wasRunning && config.token) await start();
   return state();
 }
@@ -155,6 +251,9 @@ load().then(() => {
   watchdog = setInterval(() => {
     if (!config.autoStart || !config.token) return;
     if (relay && relay.state().running) return;
-    start().catch(e => hostCall('host.log', { level: 'error', message: 'xingchi watchdog: ' + e.message }).catch(() => {}));
+    mutation = mutation.then(() => {
+      if (closing || !config.autoStart || !config.token || relay?.state().running) return;
+      return start();
+    }).catch(() => hostCall('host.log', { level: 'error', message: 'xingchi watchdog: 启动失败' }).catch(() => {}));
   }, 5000);
 }).catch(() => {});

@@ -4,6 +4,7 @@ const https = require('node:https');
 const crypto = require('node:crypto');
 const { once } = require('node:events');
 const profiles = require('./profiles.json');
+const validModel = name => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9.:_@/+~-]{0,199}$/.test(name);
 
 const isModelTurn = it => !!it && (it.role === 'assistant' || it.type === 'function_call');
 function flatText(c) {
@@ -101,7 +102,7 @@ function toResponsesRequest(b, cfg = {}) {
 }
 function apiError(message, status = 502) { return Object.assign(new Error(message), { status }); }
 function createRelay(options = {}) {
-  const cfg = { port: 19861, upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', profile: 'codex', retryCount: 3, requestTimeoutMs: 900000, maxBodyBytes: 16 * 1024 * 1024, ...options };
+  const cfg = { port: 19861, upstream: 'https://api.xingchiapi.com/v1/responses', defaultModel: 'gpt-6.1-sol', models: [], profile: 'codex', retryCount: 3, requestTimeoutMs: 900000, maxBodyBytes: 16 * 1024 * 1024, ...options };
   const up = new URL(cfg.upstream);
   if (!['http:', 'https:'].includes(up.protocol) || up.username || up.password || up.hash) throw apiError('上游必须为不含用户名密码和片段的 HTTP(S) URL', 400);
   const records = [], active = new Set(), sockets = new Set();
@@ -116,6 +117,7 @@ function createRelay(options = {}) {
   }
   function beginRecord(body, stream, via) {
     const rec = { id: crypto.randomUUID(), t0: Date.now(), model: body.model || cfg.defaultModel, stream, via, done: false, status: 0, toolCount: 0 };
+    rec.actualModel = rec.model;
     stats.total++; records.unshift(rec); if (records.length > 300) records.pop(); return rec;
   }
   function endRecord(rec, status, extra = {}) {
@@ -170,7 +172,7 @@ function createRelay(options = {}) {
     return Buffer.concat(parts).toString('utf8');
   }
   async function connect(payload, signal, rec) {
-    let network = 0, httpRetry = 0, foldRetry = 0;
+    let network = 0, httpRetry = 0, foldRetry = 0, modelRetry = false;
     while (true) {
       let res;
       try { res = await open(payload, signal); }
@@ -180,6 +182,20 @@ function createRelay(options = {}) {
       }
       if (res.statusCode === 200) return res;
       const text = await readAll(res);
+      if (res.statusCode === 404 && typeof cfg.resolveModel === 'function' && !modelRetry) {
+        let error;
+        try { error = JSON.parse(text)?.error; } catch {}
+        if (error?.type === 'model_not_found' || error?.code === 'model_not_found') {
+          modelRetry = true;
+          let model;
+          try { model = await cfg.resolveModel(payload.model, true); } catch {}
+          if (validModel(model) && model !== payload.model) {
+            payload.model = model;
+            rec.actualModel = model;
+            continue;
+          }
+        }
+      }
       if (isTurnLimitError(text) && cfg.compact?.enabled !== false) {
         if (!canCompactPayload(payload)) {
           throw apiError('上游会话达到轮数上限；请求使用 previous_response_id/conversation 或远程历史引用，缺少可独立重放的完整历史，未改写会话关联。' + clean(text), res.statusCode);
@@ -229,7 +245,10 @@ function createRelay(options = {}) {
       const got = Buffer.from(req.headers.authorization || ''), expected = Buffer.from('Bearer ' + cfg.localApiKey);
       if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) return json(res, 401, { error: { message: '本地 API Key 无效', type: 'authentication_error' } });
     }
-    if (req.method === 'GET' && pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: cfg.defaultModel, object: 'model', created: 0, owned_by: 'xingchi-relay' }] });
+    if (req.method === 'GET' && pathname === '/v1/models') {
+      const ids = new Set([cfg.defaultModel, ...cfg.models]);
+      return json(res, 200, { object: 'list', data: Array.from(ids, id => ({ id, object: 'model', created: 0, owned_by: 'xingchi-relay' })) });
+    }
     if (req.method === 'GET' && pathname === '/api/state') return json(res, 200, state());
     const native = pathname === '/v1/responses';
     if (req.method !== 'POST' || (!native && pathname !== '/v1/chat/completions')) return json(res, 404, { error: { message: 'not found', type: 'invalid_request_error' } });
@@ -250,15 +269,22 @@ function createRelay(options = {}) {
         payload.input = compactHistory(original, cfg.compact?.keepTurns ?? 80);
         if (payload.input !== original) rec.compact = { turnsBefore: original.filter(isModelTurn).length, turnsAfter: payload.input.filter(isModelTurn).length, retries: 0 };
       }
+      if (typeof cfg.resolveModel === 'function') {
+        let model;
+        try { model = await cfg.resolveModel(payload.model, false); } catch {}
+        if (validModel(model)) payload.model = rec.actualModel = model;
+      }
       // AiCode 的模型测试需要 JSON，但星驰的 Responses 通道要求流式请求。
       const aggregate = native && !payload.stream && up.origin === 'https://api.xingchiapi.com' && up.pathname === '/v1/responses';
       const upstream = await connect(aggregate ? { ...payload, stream: true } : payload, controller.signal, rec);
+      payload.model = rec.actualModel;
       const sse = aggregate && /^text\/event-stream(?:\s*;|$)/i.test(upstream.headers['content-type'] || '');
       if (!payload.stream && !sse) {
         const raw = await readAll(upstream);
         let response; try { response = JSON.parse(raw); } catch { throw apiError('上游 JSON 无效'); }
         if (response.error || response.status === 'failed') throw apiError(response.error?.message || '上游生成失败');
         if (response.status === 'incomplete') throw apiError('上游生成未完成: ' + JSON.stringify(response.incomplete_details || {}));
+        if (native && typeof cfg.resolveModel === 'function') response.model = payload.model;
         rec.usage = response.usage;
         if (native) { endRecord(rec, 200); return json(res, 200, response); }
         const texts = [], calls = [];
@@ -279,6 +305,7 @@ function createRelay(options = {}) {
       const chunk = (delta, reason = null) => frame({ id, object: 'chat.completion.chunk', created, model: payload.model, choices: [{ index: 0, delta, finish_reason: reason }] });
       await consumeEvents(upstream, async ev => {
         if (complete) return;
+        if (native && typeof cfg.resolveModel === 'function' && ev.response && typeof ev.response === 'object') ev.response.model = payload.model;
         if (ev.type === 'response.failed' || ev.type === 'error') {
           if (native && !aggregate) await frame(ev);
           throw apiError(ev.response?.error?.message || ev.error?.message || ev.message || '上游生成失败');
@@ -399,6 +426,6 @@ function createRelay(options = {}) {
     Object.assign(stats, { total: 0, ok: 0, fail: 0, sumMs: 0, inTok: 0, outTok: 0 }); records.length = 0;
     return state();
   }
-  return { start, stop, state, clearStats };
+  return { start, stop, state, clearStats, setModelState({ models, defaultModel }) { cfg.models = models; cfg.defaultModel = defaultModel; } };
 }
 module.exports = { createRelay, forceCompact, compactHistory, toResponsesRequest };

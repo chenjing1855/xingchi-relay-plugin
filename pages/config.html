@@ -14,18 +14,19 @@
 <body><main>
 <h1>星池专用插件 <span class="badge" id="running">读取中</span></h1>
 <div class="muted">作者：秋天</div>
-<div class="muted">客户端请求头配置 · Chat → Responses · 原会话模型透传</div>
+<div class="muted">客户端请求头配置 · Chat → Responses · 单模型自动跟随</div>
 <div class="actions"><button class="primary" id="save">保存配置</button><button id="start">启动</button><button id="stop">停止</button><button id="sync">同步提供商</button><button id="refresh">刷新状态</button></div>
 <section class="card">
 <h2>连接与模型</h2>
 <div class="grid">
 <label class="wide">星池上游地址<input id="upstream" type="url" value="https://api.xingchiapi.com/v1/responses" autocomplete="off"></label>
 <label>首选端口（占用时自动顺延）<input id="port" type="number" min="1024" max="65535" value="19861"></label>
-<label>缺省模型（仅请求未带模型时）<input id="defaultModel" value="gpt-6.1-sol" autocomplete="off"></label>
+<label>默认模型（单模型开放时自动更新）<input id="defaultModel" value="gpt-6.1-sol" autocomplete="off"></label>
 <label>客户端档位<select id="profile"><option value="codex">Codex CLI</option><option value="claude-code">Claude Code</option><option value="opencode">OpenCode</option><option value="cursor">Cursor</option><option value="cline">Cline</option><option value="roo">Roo Code</option><option value="kilo">Kilo Code</option><option value="copilot">GitHub Copilot</option><option value="grok-cli">Grok CLI</option><option value="trae">Trae</option><option value="qoder">Qoder</option><option value="custom">自定义</option></select></label>
 <label>User-Agent（留空使用档位值）<input id="userAgent" autocomplete="off" placeholder="codex_cli_rs/0.169.0"></label>
 </div>
-<p class="muted">会话请求携带的 model 原样转发，不强制换模型，不新建或重置会话。上游是否接受该模型，以实际请求结果为准。</p>
+<p class="muted">星池启动及运行中每 5 分钟刷新模型：只开放一个时自动跟随，多个时沿用原选择；刷新失败保留配置。不新建或重置会话。</p>
+<div class="muted" id="modelFollowStatus">模型状态待读取</div>
 <label class="check"><input id="autoStart" type="checkbox">随 App 启动（已保存 SK 后生效）</label>
 </section>
 <section class="card">
@@ -80,6 +81,8 @@ function render(state) {
   $('baseUrl').textContent = state.localBaseUrl || 'http://127.0.0.1:' + state.config.port + '/v1';
   $('keyStatus').textContent = '星池 SK：' + (state.config.hasToken ? '已保存' : '未保存') + ' · Actor：' + (state.config.hasActorAuthorization ? '已保存' : '未保存');
   $('providerStatus').textContent = (state.portFallback ? '首选端口已被占用，已自动切换至 ' + state.port + '。' : '') + (state.providerSync?.note || '地址同步需手动核对；宿主只支持同步模型与密钥。');
+  const follow = state.modelFollow;
+  $('modelFollowStatus').textContent = follow?.enabled ? (follow.error || (follow.checkedAt == null ? '等待首次模型发现' : '已发现模型：' + follow.models.join('、') + '；每 5 分钟自动刷新')) : '当前上游未启用自动模型发现';
   const stats = state.stats || {};
   for (const id of ['total','ok','fail']) $(id).textContent = String(stats[id] || 0);
   $('tokens').textContent = String((stats.inTok || 0) + (stats.outTok || 0));
@@ -114,7 +117,7 @@ $('save').onclick = () => action(async () => {
   for(const id of ['token','actorAuthorization']) if($(id).value.trim()) args[id]=$(id).value.trim();
   for(const id of ['clearToken','clearActorAuthorization']) if($(id).checked) args[id]=true;
   if ((args.clearToken || args.clearActorAuthorization) && !window.confirm('确认清除已勾选的加密密钥？')) return;
-  const state=await invoke('ui.saveConfig',args);fill(state.config,true);render(state);notice('配置已保存。SK 留空保留；请求使用原会话模型。');
+  const state=await invoke('ui.saveConfig',args);fill(state.config,true);render(state);notice('配置已保存。SK 留空保留；星池单模型时自动跟随，多个时保留选择。');
 });
 for(const [id,handler,text] of [['start','ui.start','本地服务已启动，上游结果以实际请求为准。'],['stop','ui.stop','本地服务已停止。'],['sync','ui.syncProvider','提供商同步结果见状态。'],['clearStats','ui.clearStats','统计已清空。']]) {
   $(id).onclick=()=>action(async()=>{const state=await invoke(handler);render(state);notice(text);});
